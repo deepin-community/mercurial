@@ -1,0 +1,95 @@
+# HG changeset patch
+# User Raphaël Gomès <rgomes@octobus.net>
+# Date 1796228786 -3600
+#      Wed Dec 02 17:26:26 2026 +0100
+# Branch stable
+# Node ID 8972e8e1a4482c0bfa8a1c71baff90697a375dbe
+# Parent  98f3571f3f4485949b140ffe450ee288b743d2bb
+# EXP-Topic hg-sa-2026-003-7.0
+hg-sa-2026-003: backport the update fix to Mercurial 7.0
+
+A malicious manifest can pair a symlink with a path below it, for example a
+`first` symlink pointing to `.hg` and a `first/hgrc` entry. Updating the
+working copy audits each path before writing it, but when workers write files
+in parallel, one of them can create the symlink between the audit of the path
+below it and its write. The write then goes through the symlink, for example
+into `.hg/hgrc`, which lets the manifest run arbitrary code.
+
+This patch applies on top of Mercurial 7.0.3 (a9b453aa7524). It ports the
+Python part of the update fix from 12bde3c541ac, 49c84408cdaf and
+6aeded39f4c3: we write all symlinks before any regular file, deepest first,
+one worker batch per depth, so that no symlink can be created while a path
+below it is being audited or written. On 7.0, this code lives in
+`mercurial/merge.py` instead of `mercurial/merge_utils/update.py`.
+
+The Rust update code, the tests and the devel synchronisation they rely on
+are not part of this backport.
+
+diff --git a/mercurial/merge.py b/mercurial/merge.py
+--- a/mercurial/merge.py
++++ b/mercurial/merge.py
+@@ -1659,22 +1659,50 @@ def applyupdates(
+     threadsafe = repo.ui.configbool(
+         b'experimental', b'worker.wdir-get-thread-safe'
+     )
+-    prog = worker.worker(
+-        repo.ui,
+-        cost,
+-        batchget,
+-        (repo, mctx, wctx, wantfiledata),
+-        list(mresult.getactions([mergestatemod.ACTION_GET], sort=True)),
+-        threadsafe=threadsafe,
+-        hasretval=True,
+-    )
+     getfiledata = {}
+-    for final, res in prog:
+-        if final:
+-            getfiledata = res
++    action_batches = []
++    file_actions = []
++    symlink_actions = []
++
++    # We need to materialize Materialize symlinks before any regular file to
++    # preventa potential race condition between auditing the path we write to
++    # and the symlink update. So we split the two kind appart.
++    for a in mresult.getactions([mergestatemod.ACTION_GET], sort=True):
++        if b'l' in a[1][0]:
++            symlink_actions.append(a)
+         else:
+-            i, item = res
+-            progress.increment(step=i, item=item)
++            file_actions.append(a)
++
++    # handle the symlink first (if any)
++    if symlink_actions:
++        # we create symlink in multiple batch, deepest first. to prevent
++        # symlink to racing themselves.
++        depth_bucket = collections.defaultdict(list)
++        for a in symlink_actions:
++            depth_bucket[a[0].count(b"/")].append(a)
++        for _depth, actions in sorted(depth_bucket.items(), reverse=True):
++            action_batches.append(actions)
++
++    # then the regular file (if any)
++    if file_actions:
++        action_batches.append(file_actions)
++
++    for actions in action_batches:
++        prog = worker.worker(
++            repo.ui,
++            cost,
++            batchget,
++            (repo, mctx, wctx, wantfiledata),
++            actions,
++            threadsafe=threadsafe,
++            hasretval=True,
++        )
++        for final, res in prog:
++            if final:
++                getfiledata.update(res)
++            else:
++                i, item = res
++                progress.increment(step=i, item=item)
+ 
+     if b'.hgsubstate' in mresult._actionmapping[mergestatemod.ACTION_GET]:
+         subrepoutil.submerge(repo, wctx, mctx, wctx, overwrite, labels)

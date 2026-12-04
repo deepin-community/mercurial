@@ -8,14 +8,17 @@ Build-Depends:
  bash-completion,
  debhelper-compat (= 13),
  dh-python,
+ pybuild-plugin-pyproject,
  gettext,
  netbase <!nocheck>,
  patchutils (>= 0.2.25) <!nocheck>,
  python3-all-dev,
+ python3-setuptools-scm,
  python3-docutils,
- python3-setuptools,
  python3-roman,
  python3-packaging <!nocheck>,
+ python3-venv <!nocheck>,
+ python3-zstandard <!nocheck>,
  rename <!nocheck>,
  unzip <!nocheck>,
  zip <!nocheck>,
@@ -28,7 +31,7 @@ Rules-Requires-Root: no
 
 Package: mercurial-common
 Architecture: all
-Depends: ${misc:Depends}, ${python3:Depends}
+Depends: python3-zstandard, ${misc:Depends}, ${python3:Depends}
 Recommends: ca-certificates, mercurial (>= ${source:Version}), sensible-utils
 Suggests: python3-mysqldb, python3-openssl, python3-pygments, wish
 Breaks: mercurial (<< ${source:Version})

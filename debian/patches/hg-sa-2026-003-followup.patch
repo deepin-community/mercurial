@@ -1,0 +1,309 @@
+# HG changeset patch
+# User Raphaël Gomès <rgomes@octobus.net>
+# Date 1796263393 -3600
+#      Thu Dec 03 03:03:13 2026 +0100
+# Branch stable
+# Node ID a59957ad7797a9e02007fb69e7bedbc000026a41
+# Parent  8972e8e1a4482c0bfa8a1c71baff90697a375dbe
+# EXP-Topic hg-sa-2026-003-7.0
+hg-sa-2026-003: backport the follow-up fixes to Mercurial 7.0
+
+A crafted manifest can hold a path with an empty, `.` or `..` component, for
+example `d/./s`. The file system resolves it to another path than the one the
+update code sees, so the logic based on the path itself, such as writing
+symlinks before files and deepest first, works on the wrong information.
+
+This patch applies on top of the previous 7.0 backport of HG-SA-2026-003
+(8972e8e1a448). It bundles:
+
+- f02cf2f4e2c1 (Python part): we refuse such paths in `merge._update`, before
+  anything is written;
+- 4ae79e0f9f56 (Python part): canonical paths cannot contain a line feed or a
+  NUL byte either, since the changelog and manifest formats use them as
+  separators;
+- 7241ef0c8266: with `server.validate`, a server refuses incoming manifests
+  holding a non-canonical path;
+- c5696c264054: `experimental.merge.checkpathconflicts`, which the advisory
+  suggests until one can upgrade, turns off the Rust update from an empty
+  working copy, since that code does not look for path conflicts;
+- 2c4250663740: a directory renamed to the root of the repository no longer
+  makes a merge or a graft build paths with a leading `/`, which the check
+  above would now refuse. It comes with its test.
+
+It also carries over the comment typo fixes made upstream to the code that the
+previous backport ported.
+
+As before, the Rust update code is not part of this backport: on 7.0, an
+update from an empty working copy that goes through the Rust code does not
+reach the canonical path check. Neither are the tests using
+`tests/bundles/invalid-paths.tar`, which the HG-SA-2026-001 backport also
+adds: shipping it twice would keep the two patches from applying together.
+
+`sparse` and `narrowspec` call `merge.applyupdates` directly and do not go
+through this check. For them, we rely on the path auditor refusing `.` and
+empty components when writing files, which the HG-SA-2026-001 backport
+brings (decb1f2fd2fc, from 491e9ec48fd0): the two patches go together.
+
+diff --git a/mercurial/changegroup.py b/mercurial/changegroup.py
+--- a/mercurial/changegroup.py
++++ b/mercurial/changegroup.py
+@@ -22,6 +22,7 @@ from . import (
+     error,
+     match as matchmod,
+     mdiff,
++    pathutil,
+     phases,
+     pycompat,
+     requirements,
+@@ -614,6 +615,9 @@ class cg1unpacker:
+                     mfest = ml[mfnode].read_delta_new_entries()
+                     # store file nodes we must see
+                     for f, n in mfest.items():
++                        if not pathutil.is_canonical_repo_path(f):
++                            msg = _(b"path contains illegal component: %s")
++                            raise error.InputError(msg % f)
+                         needfiles.setdefault(f, set()).add(n)
+ 
+             on_filelog_rev = None
+diff --git a/mercurial/copies.py b/mercurial/copies.py
+--- a/mercurial/copies.py
++++ b/mercurial/copies.py
+@@ -1105,7 +1105,7 @@ def _dir_renames(repo, ctx, copy, fullco
+     if not dirmove:
+         return {}, {}
+ 
+-    dirmove = {k + b"/": v + b"/" for k, v in dirmove.items()}
++    dirmove = {k + b"/": (v + b"/" if v else b"") for k, v in dirmove.items()}
+ 
+     for d in dirmove:
+         repo.ui.debug(
+diff --git a/mercurial/merge.py b/mercurial/merge.py
+--- a/mercurial/merge.py
++++ b/mercurial/merge.py
+@@ -324,6 +324,23 @@ def _forgetremoved(wctx, mctx, branchmer
+                 )
+ 
+ 
++def _check_canonical_paths(mresult: mergeresult) -> None:
++    """abort if the update is about to touch a path that is not canonical
++
++    The paths we apply to the working copy come from manifests, and a crafted
++    manifest can hold a path with an empty, `.` or `..` component (e.g.
++    `d/./s`). The file system would resolve it to another path than the one we
++    see. So any logic based on the path itself (write ordering, conflict
++    detection, …) would be working on the wrong information.
++
++    We refuse them here, before anything is written.
++    """
++    for f in mresult.files():
++        if not pathutil.is_canonical_repo_path(f):
++            msg = _(b"path contains illegal component: %s") % f
++            raise error.InputError(msg)
++
++
+ def _checkcollision(repo, wmf, mresult: mergeresult | None) -> None:
+     """
+     Check for case-folding collisions.
+@@ -1664,9 +1681,9 @@ def applyupdates(
+     file_actions = []
+     symlink_actions = []
+ 
+-    # We need to materialize Materialize symlinks before any regular file to
+-    # preventa potential race condition between auditing the path we write to
+-    # and the symlink update. So we split the two kind appart.
++    # We need to materialize symlinks before any regular file to
++    # prevent a potential race condition between auditing the path we write to
++    # and the symlink update. So we split the two kinds apart.
+     for a in mresult.getactions([mergestatemod.ACTION_GET], sort=True):
+         if b'l' in a[1][0]:
+             symlink_actions.append(a)
+@@ -2106,6 +2123,11 @@ def _update(
+             # a simple update from null, then it doesn't matter yet.
+             and repo.currenttransaction() is None
+             and matcher is None
++            # The Rust code does not look for path conflicts, not even the ones
++            # within the destination manifest itself.
++            and not repo.ui.configbool(
++                b'experimental', b'merge.checkpathconflicts'
++            )
+             and not wc.mergestate().active()
+             and b'.hgsubstate' not in p2
+         ):
+@@ -2236,6 +2258,8 @@ def _update(
+                 else:
+                     mresult.removefile(f)
+ 
++        _check_canonical_paths(mresult)
++
+         if not util.fscasesensitive(repo.path):
+             # check collision between files only in p2 for clean update
+             if not branchmerge and (
+diff --git a/mercurial/pathutil.py b/mercurial/pathutil.py
+--- a/mercurial/pathutil.py
++++ b/mercurial/pathutil.py
+@@ -4,6 +4,7 @@ import contextlib
+ import errno
+ import os
+ import posixpath
++import re
+ import stat
+ 
+ from typing import (
+@@ -192,6 +193,50 @@ class pathauditor:
+         self.auditeddir.clear()
+ 
+ 
++# match an empty, `.` or `..` component in a `/` separated path, or a line
++# feed or NUL byte anywhere in it
++_non_canonical_component_re = re.compile(br'(?:^|/)\.{0,2}(?:/|$)|[\n\x00]')
++
++
++def is_canonical_repo_path(path: bytes) -> bool:
++    """True if `path` is the canonical name of a file in a repository
++
++    A repository path (as found in a manifest) is relative and uses `/` as
++    separator. Its canonical form has no empty, `.` or `..` component. The file
++    system folds the first two away and uses the last one to leave the
++    directory, so a path containing them does not designate what it looks like.
++
++    It cannot contain a line feed or a NUL byte either: the changelog and
++    manifest formats use them as separators.
++
++    >>> is_canonical_repo_path(b'celeste/pom')
++    True
++    >>> is_canonical_repo_path(b'.celeste/pom..')
++    True
++    >>> is_canonical_repo_path(b'celeste/./pom')
++    False
++    >>> is_canonical_repo_path(b'celeste//pom')
++    False
++    >>> is_canonical_repo_path(b'celeste/../pom')
++    False
++    >>> is_canonical_repo_path(b'./pom')
++    False
++    >>> is_canonical_repo_path(b'/pom')
++    False
++    >>> is_canonical_repo_path(b'celeste/')
++    False
++    >>> is_canonical_repo_path(b'celeste/..')
++    False
++    >>> is_canonical_repo_path(b'')
++    False
++    >>> is_canonical_repo_path(b'celeste\\npom')
++    False
++    >>> is_canonical_repo_path(b'celeste\\x00pom')
++    False
++    """
++    return _non_canonical_component_re.search(path) is None
++
++
+ def canonpath(
+     root: bytes,
+     cwd: bytes,
+diff --git a/tests/test-graft-rename-to-root.t b/tests/test-graft-rename-to-root.t
+new file mode 100644
+--- /dev/null
++++ b/tests/test-graft-rename-to-root.t
+@@ -0,0 +1,102 @@
++===========================================================
++Test merge and graft that rename a subdirectory to the root
++===========================================================
++
++This should not result in invalid path.
++
++
++Test grafting a change that moves an entire directory to the repository root.
++Directory-rename inference concludes that the directory moved to become
++the root. If there was an extra added file along with the rename,
++this used to produce an invalid manifest path with a leading slash such as "/b".
++
++  $ cat >> $HGRCPATH <<EOF
++  > [experimental]
++  > copytrace = on
++  > EOF
++
++Set up a repo where "dir/" is moved to the repository root on one branch, and a
++new file is added inside "dir/" on another branch.  Grafting the move onto the
++branch with the new file makes directory-rename inference try to move the new
++file to the root.
++
++  $ hg init renametoroot
++  $ cd renametoroot
++  $ mkdir dir
++  $ echo a > dir/a
++  $ hg ci -qAm base
++  $ hg mv -q dir/a a
++  $ hg ci -qm 'move dir to repo root'
++  $ hg up -q 0
++  $ echo b > dir/b
++  $ hg ci -qAm 'add dir/b'
++
++Grafting this commit succeeds now.
++It used to fail because it detects a rename into root, which caused an
++invalid path to be constructed.
++
++An in-memory graft:
++
++  $ hg graft -r 1 --to 2
++  grafting 1:* "move dir to repo root" (glob)
++  $ node=$(hg log -r tip -T '{node}')
++  $ output=$(hg debugdata -c "$node")
++  $ echo "$output"
++  509b18bc67293bbb42640faba34d3bb77e108c35
++  test
++  0 0 source:806ba3e535390b959d5ae44049d3ce15c5a96354
++  a
++  b
++  dir/a
++  dir/b
++  
++  move dir to repo root
++  $ manifest=$(printf "%s" "$output" | head -n 1)
++  $ hg debugdata -m "$manifest"
++  a\x0013646ce7810e88ee066393649a6843f76d408cf7 (esc)
++  b\x001e88685f5ddec574a34c70af492f95b6debc8741 (esc)
++
++^Well-formed manifest^ (used to be corrupted due to rename into root)
++
++  $ hg update "$node"
++  2 files updated, 0 files merged, 2 files removed, 0 files unresolved
++
++"hg graft" also works:
++
++  $ hg up -C 2
++  2 files updated, 0 files merged, 2 files removed, 0 files unresolved
++  $ hg graft -r 1
++  grafting 1:* "move dir to repo root" (glob)
++
++
++hg verify should not complains
++------------------------------
++
++  $ hg verify
++  checking changesets
++  checking manifests
++  crosschecking files in changesets and manifests
++  checking files
++  checking dirstate
++  checked 5 changesets with 5 changes to 4 files
++
++  $ cd ..
++
++Reproduce the same scenario with "hg merge" instead of graft.
++Merge works too.
++
++  $ hg init renametoroot-merge
++  $ cd renametoroot-merge
++  $ mkdir dir
++  $ echo a > dir/a
++  $ hg ci -qAm base
++  $ hg mv -q dir/a a
++  $ hg ci -qm 'move dir to repo root'
++  $ hg up -q 0
++  $ echo b > dir/b
++  $ hg ci -qAm 'add dir/b'
++  $ hg merge 1
++  2 files updated, 0 files merged, 1 files removed, 0 files unresolved
++  (branch merge, don't forget to commit)
++
++  $ cd ..

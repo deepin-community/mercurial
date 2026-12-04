@@ -1,0 +1,29 @@
+From: Julien Cristau <jcristau@debian.org>
+Subject: Don't build the vendored zstd module
+
+Use the system python3-zstandard package instead of building
+mercurial.zstd from contrib/python-zstandard, which embeds a copy of
+libzstd. mercurial.policy already falls back to "import zstandard" when
+mercurial.zstd is not available.
+
+Forwarded: not-needed
+---
+--- a/setup.py
++++ b/setup.py
+@@ -1297,14 +1297,8 @@ if os.name != 'nt':
+         ),
+     ]
+ 
+-sys.path.insert(0, 'contrib/python-zstandard')
+-import setup_zstd
+-
+-zstd = setup_zstd.get_c_extension(
+-    name='mercurial.zstd', root=os.path.abspath(os.path.dirname(__file__))
+-)
+-zstd.extra_compile_args += common_cflags
+-extmodules.append(zstd)
++# Debian: don't build the vendored python-zstandard (and its embedded copy
++# of libzstd); mercurial.policy falls back to the system zstandard module.
+ 
+ try:
+     from distutils import cygwinccompiler

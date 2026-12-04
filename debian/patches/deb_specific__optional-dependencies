@@ -5,18 +5,18 @@ Subject: deb_specific__optional-dependencies
 
 Suggest Debian packages for some optional dependencies.
 ---
- hgext/bugzilla.py           |  3 ++-
- hgext/convert/bzr.py        |  3 ++-
- hgext/convert/common.py     |  5 +++--
- hgext/convert/cvs.py        |  2 +-
- hgext/convert/darcs.py      |  2 +-
- hgext/convert/git.py        |  2 +-
- hgext/convert/gnuarch.py    |  3 ++-
- hgext/convert/monotone.py   |  2 +-
- hgext/convert/subversion.py | 11 ++++++++---
- mercurial/sslutil.py        |  3 ++-
- tests/test-https.t          |  2 +-
- 11 files changed, 24 insertions(+), 14 deletions(-)
+ hgext/bugzilla.py           |    3 ++-
+ hgext/convert/bzr.py        |    3 ++-
+ hgext/convert/common.py     |    5 +++--
+ hgext/convert/cvs.py        |    2 +-
+ hgext/convert/darcs.py      |    2 +-
+ hgext/convert/git.py        |    2 +-
+ hgext/convert/gnuarch.py    |    3 ++-
+ hgext/convert/monotone.py   |    2 +-
+ hgext/convert/subversion.py |   12 +++++++++---
+ mercurial/sslutil.py        |    3 ++-
+ tests/test-https.t          |    2 +-
+ 11 files changed, 25 insertions(+), 14 deletions(-)
 
 --- a/hgext/bugzilla.py
 +++ b/hgext/bugzilla.py
@@ -44,7 +44,7 @@ Suggest Debian packages for some optional dependencies.
          self._checkrepotype(path)
 --- a/hgext/convert/common.py
 +++ b/hgext/convert/common.py
-@@ -128,7 +128,7 @@ class MissingTool(Exception):
+@@ -127,7 +127,7 @@ class MissingTool(Exception):
  
  
  def checktool(
@@ -53,7 +53,7 @@ Suggest Debian packages for some optional dependencies.
  ) -> None:
      name = name or exe
      if not procutil.findexe(exe):
-@@ -136,7 +136,8 @@ def checktool(
+@@ -135,7 +135,8 @@ def checktool(
              exc = error.Abort
          else:
              exc = MissingTool
@@ -110,7 +110,7 @@ Suggest Debian packages for some optional dependencies.
  
 --- a/hgext/convert/monotone.py
 +++ b/hgext/convert/monotone.py
-@@ -90,7 +90,7 @@ class monotone_source(common.converter_s
+@@ -89,7 +89,7 @@ class monotone_source(common.converter_s
          self.files = None
          self.dirs = None
  
@@ -121,7 +121,7 @@ Suggest Debian packages for some optional dependencies.
          if self.automatestdio:
 --- a/hgext/convert/subversion.py
 +++ b/hgext/convert/subversion.py
-@@ -479,7 +479,8 @@ class svn_source(converter_source):
+@@ -478,7 +478,8 @@ class svn_source(converter_source):
                  _(b"%s does not look like a Subversion repository") % url
              )
          if svn is None:
@@ -131,7 +131,7 @@ Suggest Debian packages for some optional dependencies.
  
          try:
              version = svn.core.SVN_VER_MAJOR, svn.core.SVN_VER_MINOR
-@@ -489,14 +490,16 @@ class svn_source(converter_source):
+@@ -488,14 +489,16 @@ class svn_source(converter_source):
                          b'Subversion python bindings %d.%d found, '
                          b'1.4 or later required'
                      )
@@ -150,7 +150,7 @@ Suggest Debian packages for some optional dependencies.
              )
  
          self.lastrevs = {}
-@@ -1427,6 +1430,9 @@ class svn_sink(converter_sink, commandli
+@@ -1426,6 +1429,9 @@ class svn_sink(converter_sink, commandli
          return self.join(b'hg-authormap')
  
      def __init__(self, ui, repotype, path):
@@ -162,7 +162,7 @@ Suggest Debian packages for some optional dependencies.
          self.delete = []
 --- a/mercurial/sslutil.py
 +++ b/mercurial/sslutil.py
-@@ -207,7 +207,8 @@ def _hostsettings(ui, hostname):
+@@ -210,7 +210,8 @@ def _hostsettings(ui, hostname):
                  cafile = util.expandpath(cafile)
                  if not os.path.exists(cafile):
                      raise error.Abort(

@@ -1,0 +1,29 @@
+From: Julien Cristau <jcristau@debian.org>
+Subject: hghave: detect zstd through hg debuginstall
+
+Checking for mercurial.zstd misses the system zstandard module that
+mercurial.policy can fall back to. Use the check from upstream 7.2.
+
+Origin: backport, upstream 7.2
+Forwarded: not-needed
+---
+--- a/tests/hghave.py
++++ b/tests/hghave.py
+@@ -946,13 +946,10 @@ def unzip_understands_symlinks():
+ 
+ @check("zstd", "zstd Python module available")
+ def has_zstd():
+-    try:
+-        import mercurial.zstd
+-
+-        del mercurial.zstd
+-        return True
+-    except ImportError:
+-        return False
++    return matchoutput(
++        'hg debuginstall',
++        br'checking available compression engines.*zstd',
++    )
+ 
+ 
+ @check("devfull", "/dev/full special file")
