@@ -1,7 +1,15 @@
 proposed_upstream__doctest.path
 deb_specific__hgk.py.patch
 deb_specific__optional-dependencies
-deb_specific__disable_libdir_replacement.patch
 0005-Tolerate-SIGINT-getting-the-kill-in-test-stdio.py.patch
 test-hghave-testrepo.patch
 test_copies_chain_merge_slow.patch
+pyproject-version-file.patch
+zstd-policy.patch
+deb_specific__system-zstandard.patch
+test-hghave-zstd.patch
+hg-sa-2026-001.patch
+hg-sa-2026-001-followup.patch
+hg-sa-2026-003.patch
+hg-sa-2026-003-followup.patch
+hg-sa-2026-004.patch

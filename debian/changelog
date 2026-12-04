@@ -1,3 +1,75 @@
+mercurial (7.0.1-2+deb13u2) trixie-security; urgency=high
+
+  * HG-SA-2026-001 follow-up: refuse paths with "." or empty components,
+    which hg archive could write from a crafted manifest.  Fix two
+    regressions from the previous update: committing files below a "lock"
+    directory failed while the store was locked, and "hg log . FILE" at the
+    root of a repository missed changesets.
+  * HG-SA-2026-003 follow-up: refuse paths with empty, "." or ".."
+    components when updating the working copy and, with server.validate,
+    in incoming changesets.  Fix merges and grafts that rename a directory
+    to the root of the repository.
+
+ -- Julien Cristau <jcristau@debian.org>  Thu, 03 Dec 2026 13:21:24 +0100
+
+mercurial (7.0.1-2+deb13u1) trixie-security; urgency=high
+
+  * Use python3-zstandard instead of a vendored copy.
+  * HG-SA-2026-001: refuse to write forbidden paths such as .hg/hgrc from
+    hg archive, unbundle, pull/push, stream clones and local clones, and
+    prevent archives from writing through symlinks when unpacked.
+  * HG-SA-2026-003: write symlinks before regular files, deepest first,
+    when updating the working copy, so that parallel workers cannot race to
+    write a file through a symlink, e.g. into .hg/hgrc.
+  * HG-SA-2026-004: refuse line breaks in subrepository sources from .hgsub
+    and in the default path written by hg clone and hg share, which allowed
+    injecting configuration into .hg/hgrc and running arbitrary code.
+
+ -- Julien Cristau <jcristau@debian.org>  Wed, 02 Dec 2026 18:25:42 +0100
+
+mercurial (7.0.1-2) unstable; urgency=high
+
+  [ Bo YU ]
+  * Skip test-sparse-revlog.t on riscv64 (closes: #1104063)
+
+ -- Julien Cristau <jcristau@debian.org>  Mon, 28 Apr 2025 18:43:34 +0200
+
+mercurial (7.0.1-1) unstable; urgency=medium
+
+  * New upstream release
+
+ -- Julien Cristau <jcristau@debian.org>  Fri, 18 Apr 2025 15:04:21 +0200
+
+mercurial (7.0~rc1-1) experimental; urgency=medium
+
+  * New upstream release candidate.
+
+ -- Julien Cristau <jcristau@debian.org>  Wed, 19 Mar 2025 11:27:03 +0100
+
+mercurial (7.0~rc0-2) experimental; urgency=medium
+
+  * Adjust how we run the test suite to not need pip and network access
+    (thanks to Nicolas Dandrimont and Colin Watson).
+  * Relax the python3-setuptools-scm versioned build-dep since we patch out
+    version_file.
+
+ -- Julien Cristau <jcristau@debian.org>  Wed, 05 Mar 2025 11:17:30 +0100
+
+mercurial (7.0~rc0-1) experimental; urgency=medium
+
+  * New upstream release candidate.
+  * Update patch stack:
+    + deb_specific__optional-dependencies: refresh
+    + test-hghave-testrepo.patch: refresh
+    + deb_specific__disable_libdir_replacement.patch: drop, no longer
+      necessary
+    + pyproject-version-file.patch: new, stop setuptools_scm modifying
+      the source
+  * Add build-dependencies on python3-setuptools-scm, python3-venv, and
+    pybuild-plugin-pyproject; tell dh to use pybuild instead of make.
+
+ -- Julien Cristau <jcristau@debian.org>  Mon, 03 Mar 2025 19:57:29 +0100
+
 mercurial (6.9.5-1) unstable; urgency=high
 
   * New upstream bugfix release

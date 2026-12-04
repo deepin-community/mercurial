@@ -4,21 +4,24 @@
 # Uncomment this to turn on verbose mode.
 #export DH_VERBOSE=1
 
+build:
+	dh $@ --with python3,bash-completion --buildsystem=pybuild
 %:
-	dh $@ --with python3,bash-completion
+	dh $@ --with python3,bash-completion --buildsystem=pybuild
 
-PYVERS=$(shell py3versions -vs)
+.PHONY: build
+
+PYVERS := $(shell py3versions -vs)
+BUILD_DIR := $(shell pybuild -p $(PYVERS) --print '{build_dir}')
 
 include /usr/share/dpkg/architecture.mk
 
 override_dh_python3:
 	dh_python3 --shebang=/usr/bin/python3
 
-override_dh_auto_build: $(PYVERS:%=build-python%)
+override_dh_auto_build:
+	dh_auto_build
 	$(MAKE) build-chg
-
-build-python%:
-	$(MAKE) all PYTHON=python$*
 
 ifneq (,$(filter parallel=%,$(DEB_BUILD_OPTIONS)))
          NJOBS := $(patsubst parallel=%,%,$(filter parallel=%,$(DEB_BUILD_OPTIONS)))
@@ -30,31 +33,31 @@ ARCH_IS_KFREEBSD-i386 := $(if $(subst kfreebsd-i386,,$(DEB_HOST_ARCH)),,T)
 ARCH_IS_ARMEL := $(if $(subst armel,,$(DEB_HOST_ARCH)),,T)
 ARCH_IS_SPARC := $(if $(subst sparc,,$(DEB_HOST_ARCH)),,T)
 
-test_flags = \
+common_test_flags = \
+    --with-hg=$(BUILD_DIR)/../scripts/hg \
     --verbose \
     --timeout 1800 \
-    $(PARALLEL_TEST_JOBS) \
+    $(PARALLEL_TEST_JOBS)
+test_flags = \
+    $(common_test_flags) \
     --blacklist $(CURDIR)/debian/mercurial.test_blacklist
 ifeq ($(DEB_HOST_ARCH), riscv64)
 test_flags += \
     --blacklist $(CURDIR)/debian/mercurial.test_blacklist_riscv64
 endif
 
+# binary test bundles from security fixes, which dpkg-source can't patch in
+TEST_BUNDLES := $(notdir $(wildcard debian/tests-bundles/*))
+
+execute_before_dh_auto_test:
+	cp $(addprefix debian/tests-bundles/,$(TEST_BUNDLES)) tests/bundles/
+
 override_dh_auto_test:
 ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
-	http_proxy='' dh_auto_test -- PYTHON=python3 TESTFLAGS="$(test_flags)"
+	http_proxy='' $(MAKE) tests PYTHON=python3 TESTFLAGS="$(test_flags)" PYTHONPATH=$(BUILD_DIR)
 	# run blacklisted tests but ignore their results
-	-cd tests && python3 run-tests.py --verbose `grep ^test ../debian/mercurial.test_blacklist`
+	-cd tests && PYTHONPATH=$(BUILD_DIR) python3 run-tests.py $(common_test_flags) `grep ^test ../debian/mercurial.test_blacklist`
 endif
-
-override_dh_auto_install: $(PYVERS:%=install-python%)
-	$(MAKE) install-chg DESTDIR=$(CURDIR)/debian/tmp PREFIX=/usr PYTHON=python3
-	# #961245: mercurial-git grabbed the hgext/git directory years
-	# ago, so don't install our experimental extension there for now
-	rm -rf debian/tmp/usr/lib/python*/*-packages/hgext/git
-
-install-python%:
-	dh_auto_install -- PREFIX=/usr PYTHON=python$* DEB_PYTHON_INSTALL_LAYOUT=deb
 
 execute_after_dh_install:
 	if test -d $(CURDIR)/debian/mercurial ; then \
@@ -85,10 +88,10 @@ override_dh_python3-arch:
 	find debian/mercurial/usr/share -type d -empty -delete ; \
 
 override_dh_auto_clean: mercurial/__version__.py
-	cp -a mercurial/__version__.py mercurial/__version__.py.save
-	dh_auto_clean -- PYTHON=python3
-	mv mercurial/__version__.py.save mercurial/__version__.py
+	dh_auto_clean
+	$(MAKE) clean
 	$(RM) -rv tmp/
+	$(RM) $(addprefix tests/bundles/,$(TEST_BUNDLES))
 
 mercurial/__version__.py:
 	@echo "$@ is missing (you probably call 'make clean' directly)."

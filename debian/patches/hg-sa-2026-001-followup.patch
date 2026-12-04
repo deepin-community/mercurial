@@ -1,0 +1,528 @@
+# HG changeset patch
+# User Raphaël Gomès <rgomes@octobus.net>
+# Date 1796263645 -3600
+#      Thu Dec 03 03:07:25 2026 +0100
+# Branch stable
+# Node ID decb1f2fd2fca281671d57d0184fd85b5ad13162
+# Parent  b155049a2214488106c40f491db7ec3b050dedb3
+# EXP-Topic hg-sa-2026-001-7.0
+hg-sa-2026-001: backport the follow-up fixes to Mercurial 7.0
+
+The file system folds `.` and empty path components away, so `d/./s` and
+`d//s` are aliases of `d/s`. The path auditor accepted them, which fooled the
+code comparing audited paths, and `hg archive` happily wrote such paths from a
+crafted manifest.
+
+The previous 7.0 backport of HG-SA-2026-001 also brought two regressions,
+fixed upstream since:
+
+- filelogs audited their name with the auditor of the store vfs, which checks
+  the store directory on disk. While the store is locked, `.hg/store/lock` is
+  a symlink, so committing a tracked `lock/elephant` aborted with "path
+  'lock/elephant' traverses symbolic link 'lock'";
+- at the root of a repository, `hg log . a` only listed the history of `a`:
+  skipping the empty file name also skipped the slow path that `.` needs.
+
+This patch applies on top of the previous 7.0 backport of HG-SA-2026-001
+(b155049a2214). It bundles:
+
+- 491e9ec48fd0: the path auditor refuses `.` and empty components, in Python
+  and Rust;
+- 31a97fcd999d: filelog names are audited without file system checks;
+- 36171f434cb9: `hg log` takes the slow path for the repository root;
+- the tests of these changes: `test-archive-invalid-path.t` as of 7.2.6, with
+  the test bundle it uses from 8647d52761b8, and the related parts of
+  `test-audit-path.t`, `test-log.t` and `test-audit-subrepo.t`.
+
+On 7.0, filelogs are not opened through the store, so the auditor without file
+system checks lives in `filelog.py`. The Rust path auditor builds its errors
+directly instead of going through `HgPathErrorKind`.
+
+The binary test bundle tests/bundles/invalid-paths.tar was removed from
+this patch for dpkg-source: it is shipped in debian/tests-bundles/ and
+copied into tests/bundles/ by debian/rules before running the tests.
+
+diff --git a/mercurial/filelog.py b/mercurial/filelog.py
+--- a/mercurial/filelog.py
++++ b/mercurial/filelog.py
+@@ -16,6 +16,7 @@ from .i18n import _
+ from .node import nullrev
+ from . import (
+     error,
++    pathutil,
+     revlog,
+ )
+ from .interfaces import (
+@@ -27,6 +28,12 @@ from .revlogutils import (
+     rewrite,
+ )
+ 
++# Filelog names are working copy paths, not paths in the store. Checking them
++# against the store directory on disk is meaningless, and wrong when they match
++# a store file: e.g. `lock/x` "traverses" the `lock` symlink while the store is
++# locked. So we only check the names themselves.
++_tracked_file_auditor = pathutil.pathauditor(b'', realfs=False)
++
+ 
+ class filelog(repository.ifilestorage):
+     _revlog: revlog.revlog
+@@ -34,7 +41,7 @@ class filelog(repository.ifilestorage):
+     _fix_issue6528: bool
+ 
+     def __init__(self, opener, path, try_split=False):
+-        opener.audit(path)
++        _tracked_file_auditor(path)
+         self._revlog = revlog.revlog(
+             opener,
+             # XXX should use the unencoded path
+diff --git a/mercurial/logcmdutil.py b/mercurial/logcmdutil.py
+--- a/mercurial/logcmdutil.py
++++ b/mercurial/logcmdutil.py
+@@ -915,6 +915,11 @@ def _makematcher(repo, revs, wopts):
+         else:
+             for f in match.files():
+                 if not f:
++                    # The empty name is the root of the repository (e.g.
++                    # `hg log .` there). It has no filelog, and opening one
++                    # is refused, but like any directory it needs the slow
++                    # path.
++                    slowpath = True
+                     continue
+                 filelog = repo.file(f)
+                 if not filelog:
+diff --git a/mercurial/pathutil.py b/mercurial/pathutil.py
+--- a/mercurial/pathutil.py
++++ b/mercurial/pathutil.py
+@@ -40,6 +40,35 @@ class pathauditor:
+     - under top-level .hg
+     - starts at the root of a windows drive
+     - contains ".."
++    - contains "." or an empty component (e.g. a/./b or a//b)
++
++    The file system folds "." and empty components away, so a path containing
++    them is an alias of a shorter one. Rejecting them ensures that comparing
++    audited paths (prefix, depth, …) matches what happens on disk.
++
++    (the message uses the platform separator, `pconvert` keeps it stable)
++
++    >>> auditor = pathauditor(b'/celesteville', realfs=False)
++    >>> def audit(path):
++    ...     try:
++    ...         auditor(path)
++    ...     except error.InputError as inst:
++    ...         return pycompat.sysstr(util.pconvert(inst.message))
++    ...     return 'ok'
++    >>> audit(b'celeste/pom')
++    'ok'
++    >>> audit(b'celeste/../pom')
++    'path contains illegal component: celeste/../pom'
++    >>> audit(b'celeste/./pom')
++    'path contains illegal component: celeste/./pom'
++    >>> audit(b'celeste//pom')
++    'path contains illegal component: celeste//pom'
++    >>> audit(b'./pom')
++    'path contains illegal component: ./pom'
++    >>> audit(b'/pom')
++    'path contains illegal component: /pom'
++    >>> audit(b'.')
++    'path contains illegal component: .'
+ 
+     More check are also done about the file system states:
+     - traverses a symlink (e.g. a/symlink_here/b)
+@@ -84,6 +113,10 @@ class pathauditor:
+             os.path.splitdrive(path)[0]
+             or _lowerclean(parts[0]) in (b'.hg', b'.hg.', b'')
+             or pycompat.ospardir in parts
++            # these would be folded away by the file system, see the class
++            # documentation.
++            or pycompat.oscurdir in parts
++            or b'' in parts
+         ):
+             raise error.InputError(
+                 _(b"path contains illegal component: %s") % path
+diff --git a/rust/hg-core/src/utils/path_auditor.rs b/rust/hg-core/src/utils/path_auditor.rs
+--- a/rust/hg-core/src/utils/path_auditor.rs
++++ b/rust/hg-core/src/utils/path_auditor.rs
+@@ -65,6 +65,16 @@ impl PathAuditor {
+             return Err(HgPathError::InsideDotHg(path.to_owned()));
+         }
+ 
++        // The file system folds "." and empty components away, so a path
++        // containing them is an alias of a shorter one. Rejecting them
++        // ensures that comparing audited paths (prefix, depth, …) matches
++        // what happens on disk.
++        if parts.iter().any(|c| c == b"." || c.is_empty()) {
++            return Err(HgPathError::ContainsIllegalComponent(
++                path.to_owned(),
++            ));
++        }
++
+         // Windows shortname aliases
+         for part in parts.iter() {
+             if part.contains(&b'~') {
+@@ -189,6 +199,16 @@ mod tests {
+         let base_dir_path = base_dir.path();
+         let auditor = PathAuditor::new(base_dir_path);
+ 
++        let folded_by_the_fs: [&[u8]; 4] =
++            [b"celeste/./pom", b"celeste//pom", b"./pom", b"."];
++        for path in folded_by_the_fs {
++            let path = HgPath::new(path);
++            assert_eq!(
++                auditor.audit_path(path),
++                Err(HgPathError::ContainsIllegalComponent(path.to_owned()))
++            );
++        }
++
+         let path = HgPath::new(b".hg/00changelog.i");
+         assert_eq!(
+             auditor.audit_path(path),
+diff --git a/tests/test-archive-invalid-path.t b/tests/test-archive-invalid-path.t
+new file mode 100644
+--- /dev/null
++++ b/tests/test-archive-invalid-path.t
+@@ -0,0 +1,267 @@
++===========================================
++Test archiving a manifest with invalid path
++===========================================
++
++A manifest should only hold canonical paths: relative, using `/` as separator,
++and without empty, `.` or `..` component. Mercurial never creates anything
++else, but a crafted repository can contain some.
++
++Whatever extracts the archive would resolve such a path to something else than
++what it looks like. So an archive must refuse it, before anything is written.
++
++The test uses a pre-built repository. It contains eight unrelated changesets,
++each of them tracking a single file with an invalid path.
++
++(read the tarball from stdin: on Windows, `tar` takes the `C:` prefix of an
++absolute path for a remote host)
++
++  $ tar -xf - < "$TESTDIR"/bundles/invalid-paths.tar
++  tar: invalid-paths/.hg/00changelog.i: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/requires: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/00changelog.d: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/00changelog.i: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/00manifest.i: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/data/celeste/pom.i: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/data/celeste/~2e: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/data/celeste/~2e..i: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/data/celeste/~2e/pom.i: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/data/celeste/~2ei: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/data/celeste/~2e~2e/pom.i: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/data/celeste/~2e~2e: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/data/celeste: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/data/pom.i: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/data/~2e/pom.i: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/data/~2e: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/data/~2ei: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/data: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store/fncache: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg/store: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths/.hg: implausibly old time stamp * (glob) (?)
++  tar: invalid-paths: implausibly old time stamp * (glob) (?)
++
++  $ hg -R invalid-paths log -r 'all()' -T '{desc}\n'
++  invalid-path: 01 celeste/./pom ("." directory component)
++  invalid-path: 02 celeste//pom (empty "//" component)
++  invalid-path: 03 celeste/../pom (".." directory component)
++  invalid-path: 04 ./pom (leading "./" component)
++  invalid-path: 05 /pom (absolute path)
++  invalid-path: 06 celeste/ (trailing directory separator)
++  invalid-path: 07 celeste/.. (trailing ".." component)
++  invalid-path: 08  (empty path)
++
++Each case below runs in its own empty directory. It tries the three kinds of
++archive: a tarball, a zip file and a plain directory.
++
++(the path auditor reports paths with the platform separator, hence the globs)
++
++
++Invalid component in the middle of the path
++===========================================
++
++A "." component
++---------------
++
++  $ mkdir case-01
++  $ cd case-01
++
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 01")' -t tar archive.tar
++  abort: path contains illegal component: celeste/./pom (glob)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 01")' -t zip archive.zip
++  abort: path contains illegal component: celeste/./pom (glob)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 01")' -t files directory
++  abort: path contains illegal component: celeste/./pom (glob)
++  [10]
++
++Nothing should have been written:
++
++  $ ls -A
++
++  $ cd ..
++
++An empty component
++------------------
++
++  $ mkdir case-02
++  $ cd case-02
++
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 02")' -t tar archive.tar
++  abort: path contains illegal component: celeste//pom (glob)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 02")' -t zip archive.zip
++  abort: path contains illegal component: celeste//pom (glob)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 02")' -t files directory
++  abort: path contains illegal component: celeste//pom (glob)
++  [10]
++
++Nothing should have been written:
++
++  $ ls -A
++
++  $ cd ..
++
++A ".." component
++----------------
++
++  $ mkdir case-03
++  $ cd case-03
++
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 03")' -t tar archive.tar
++  abort: path contains illegal component: celeste/../pom (glob)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 03")' -t zip archive.zip
++  abort: path contains illegal component: celeste/../pom (glob)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 03")' -t files directory
++  abort: path contains illegal component: celeste/../pom (glob)
++  [10]
++
++Nothing should have been written:
++
++  $ ls -A
++
++  $ cd ..
++
++
++Invalid start of the path
++=========================
++
++A leading "./"
++--------------
++
++  $ mkdir case-04
++  $ cd case-04
++
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 04")' -t tar archive.tar
++  abort: path contains illegal component: ./pom (glob)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 04")' -t zip archive.zip
++  abort: path contains illegal component: ./pom (glob)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 04")' -t files directory
++  abort: path contains illegal component: ./pom (glob)
++  [10]
++
++Nothing should have been written:
++
++  $ ls -A
++
++  $ cd ..
++
++An absolute path
++----------------
++
++  $ mkdir case-05
++  $ cd case-05
++
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 05")' -t tar archive.tar
++  abort: path contains illegal component: /pom (glob)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 05")' -t zip archive.zip
++  abort: path contains illegal component: /pom (glob)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 05")' -t files directory
++  abort: path contains illegal component: /pom (glob)
++  [10]
++
++Nothing should have been written:
++
++  $ ls -A
++
++  $ cd ..
++
++
++Invalid end of the path
++=======================
++
++A trailing directory separator
++------------------------------
++
++  $ mkdir case-06
++  $ cd case-06
++
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 06")' -t tar archive.tar
++  abort: path ends in directory separator: celeste/ (glob)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 06")' -t zip archive.zip
++  abort: path ends in directory separator: celeste/ (glob)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 06")' -t files directory
++  abort: path ends in directory separator: celeste/ (glob)
++  [10]
++
++Nothing should have been written:
++
++  $ ls -A
++
++  $ cd ..
++
++A trailing ".." component
++-------------------------
++
++  $ mkdir case-07
++  $ cd case-07
++
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 07")' -t tar archive.tar
++  abort: path contains illegal component: celeste/.. (glob)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 07")' -t zip archive.zip
++  abort: path contains illegal component: celeste/.. (glob)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 07")' -t files directory
++  abort: path contains illegal component: celeste/.. (glob)
++  [10]
++
++Nothing should have been written:
++
++  $ ls -A
++
++  $ cd ..
++
++
++Empty path
++==========
++
++A file with no name at all
++--------------------------
++
++  $ mkdir case-08
++  $ cd case-08
++
++#if no-pure
++
++The C manifest parser refuses such a manifest, but nothing turns its error into
++a regular abort yet. The commands end with a traceback, we only look at its
++last line.
++
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 08")' -t tar archive.tar 2>&1 \
++  > | grep -E '^(abort|[A-Za-z]+Error)'
++  ValueError: Manifest had an entry with a zero-length filename. (known-bad-output !)
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 08")' -t zip archive.zip 2>&1 \
++  > | grep -E '^(abort|[A-Za-z]+Error)'
++  ValueError: Manifest had an entry with a zero-length filename. (known-bad-output !)
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 08")' -t files directory 2>&1 \
++  > | grep -E '^(abort|[A-Za-z]+Error)'
++  ValueError: Manifest had an entry with a zero-length filename. (known-bad-output !)
++
++#else
++
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 08")' -t tar archive.tar
++  abort: path contains illegal component:\x20 (esc)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 08")' -t zip archive.zip
++  abort: path contains illegal component:\x20 (esc)
++  [10]
++  $ hg -R ../invalid-paths archive -r 'desc("invalid-path: 08")' -t files directory
++  abort: path contains illegal component:\x20 (esc)
++  [10]
++
++#endif
++
++Nothing should have been written:
++
++  $ ls -A
++
++  $ cd ..
+diff --git a/tests/test-audit-path.t b/tests/test-audit-path.t
+--- a/tests/test-audit-path.t
++++ b/tests/test-audit-path.t
+@@ -258,4 +258,24 @@ a symlink.
+ 
+   $ cd ..
+ 
++Tracked names should not be audited against the file system
++-----------------------------------------------------------
++
++The store lock is a symlink named `lock` in `.hg/store`.
++A tracked directory with the same name is unrelated to it and should not be a
++problem.
++
++  $ hg init store-lock-name
++  $ cd store-lock-name
++  $ mkdir lock
++  $ echo babar > lock/elephant
++  $ hg add lock/elephant
++
++  $ hg commit -m 'add lock/elephant'
++
++  $ hg files -r tip
++  lock/elephant
++
++  $ cd ..
++
+ #endif
+diff --git a/tests/test-audit-subrepo.t b/tests/test-audit-subrepo.t
+--- a/tests/test-audit-subrepo.t
++++ b/tests/test-audit-subrepo.t
+@@ -157,8 +157,8 @@ on commit:
+   $ hg init sub
+   $ echo '. = sub' >> .hgsub
+   $ hg ci -qAm 'add subrepo "."'
+-  abort: subrepo path contains illegal component: .
+-  [255]
++  abort: path contains illegal component: .
++  [10]
+ 
+ prepare tampered repo (including the commit above):
+ 
+@@ -181,8 +181,8 @@ prepare tampered repo (including the com
+ on clone (and update):
+ 
+   $ hg clone -q currentpath currentpath2
+-  abort: subrepo path contains illegal component: .
+-  [255]
++  abort: path contains illegal component: .
++  [10]
+ 
+ Test outer path
+ ---------------
+diff --git a/tests/test-log.t b/tests/test-log.t
+--- a/tests/test-log.t
++++ b/tests/test-log.t
+@@ -2977,3 +2977,20 @@ Log -f on B should reports current chang
+   </log>
+ 
+   $ cd ..
++
++Make sure that using a combination of `.` *and* a filename works
++----------------------------------------------------------------
++
++  $ hg init log-dot
++  $ cd log-dot
++  $ echo a > a
++  $ echo b > b
++  $ hg ci -Aqm touch_a
++  $ echo b2 > b
++  $ hg ci -qm touch_b
++  $ hg log -T '{desc}\n' . a
++  touch_b
++  touch_a
++  $ hg log -T '{desc}\n' .
++  touch_b
++  touch_a
