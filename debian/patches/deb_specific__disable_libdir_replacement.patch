@@ -17,7 +17,7 @@ hg doesn't alter sys.paths if this replacement hasn't happened.
 
 --- a/setup.py
 +++ b/setup.py
-@@ -1310,7 +1310,6 @@ cmdclass = {
+@@ -1383,7 +1383,6 @@ cmdclass = {
      'install': hginstall,
      'install_completion': hginstallcompletion,
      'install_lib': hginstalllib,

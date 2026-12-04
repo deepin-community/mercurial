@@ -1,3 +1,83 @@
+mercurial (6.9.5-1) unstable; urgency=high
+
+  * New upstream bugfix release
+    - update vendored python-zstandard to 0.23.0.
+
+ -- Julien Cristau <jcristau@debian.org>  Fri, 04 Apr 2025 10:32:10 +0200
+
+mercurial (6.9.4-1) unstable; urgency=high
+
+  * New upstream bugfix release
+    - CVE-2025-2361: reflected XSS in hgweb (closes: #1100899)
+
+ -- Julien Cristau <jcristau@debian.org>  Thu, 20 Mar 2025 10:33:45 +0100
+
+mercurial (6.9.3-2) unstable; urgency=medium
+
+  * Add missing build-dependency on python3-setuptools (closes: #1099784).
+
+ -- Julien Cristau <jcristau@debian.org>  Wed, 12 Mar 2025 15:30:40 +0100
+
+mercurial (6.9.3-1) unstable; urgency=medium
+
+  * New upstream bugfix release.
+
+ -- Julien Cristau <jcristau@debian.org>  Thu, 06 Mar 2025 13:21:43 +0100
+
+mercurial (6.9.2-1) unstable; urgency=medium
+
+  * New upstream bugfix release.
+
+ -- Julien Cristau <jcristau@debian.org>  Thu, 27 Feb 2025 10:45:24 +0100
+
+mercurial (6.9.1-2) unstable; urgency=medium
+
+  [ Bo YU ]
+  * Skip test-bookmarks-corner-case.t on riscv64 to fix FTBFS.
+    (Closes: #1094309)
+
+ -- Julien Cristau <jcristau@debian.org>  Fri, 31 Jan 2025 10:13:28 +0100
+
+mercurial (6.9.1-1) unstable; urgency=medium
+
+  * New upstream bugfix release.
+
+ -- Julien Cristau <jcristau@debian.org>  Wed, 22 Jan 2025 10:39:12 +0100
+
+mercurial (6.9-1) unstable; urgency=medium
+
+  * New upstream release.
+
+ -- Julien Cristau <jcristau@debian.org>  Thu, 21 Nov 2024 20:22:54 +0100
+
+mercurial (6.9~rc0-1) experimental; urgency=medium
+
+  * New upstream release candidate
+  * Stop patching hg.1, apparently no longer necessary.
+
+ -- Julien Cristau <jcristau@debian.org>  Tue, 29 Oct 2024 17:02:42 +0100
+
+mercurial (6.8.2-1) unstable; urgency=medium
+
+  * New upstream bugfix release
+    + Fixes demandimport with python 3.13 (closes: #1085218)
+    + Fixes tests for python 3.13 (closes: #1084553)
+    + proposed_upstream_patchbomb_test.patch: drop, fixed upstream
+    + test_lfs_serve_access.patch: drop, fixed upstream
+    + test_profiling_lsprof.patch: drop, fixed upstream
+
+ -- Julien Cristau <jcristau@debian.org>  Tue, 29 Oct 2024 16:08:41 +0100
+
+mercurial (6.8.1-1) unstable; urgency=medium
+
+  * Adjust test-patchbomb.t for CVE-2023-27043 fix in python stdlib
+    (closes: #1083178)
+  * Add Pierre-Yves David's key to debian/upstream/signing-key.asc
+  * New upstream bugfix release
+    + demandimport-threading.patch: drop, applied upstream
+
+ -- Julien Cristau <jcristau@debian.org>  Wed, 16 Oct 2024 11:42:48 +0200
+
 mercurial (6.8-3) unstable; urgency=high
 
   * Adjust test-lfs-serve-access.t expected output to account to new

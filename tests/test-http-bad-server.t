@@ -42,7 +42,7 @@ Failure to accept() socket should result in connection related error message
   $ cat hg.pid > $DAEMON_PIDS
 
   $ hg clone http://localhost:$HGPORT/ clone
-  abort: error: (\$ECONNRESET\$|\$EADDRNOTAVAIL\$) (re)
+  abort: error: (\$ECONNRESET\$|\$EADDRNOTAVAIL\$|\$ECONNREFUSED\$) (re)
   [100]
 
 (The server exits on its own, but there is a race between that and starting a new server.
@@ -246,6 +246,8 @@ Now do a variation using POST to send arguments
   read limit reached; closing socket
   $LOCALIP - - [$ERRDATE$] Exception happened during processing request '/?cmd=batch': (glob)
   Traceback (most recent call last):
+          rctx, req, res, self.check_perm (py313 !)
+      ) (py313 !)
   Exception: connection closed after receiving N bytes
   
 
