@@ -6,6 +6,7 @@
 # This software may be used and distributed according to the terms of the
 # GNU General Public License version 2 or any later version.
 
+from __future__ import annotations
 
 import contextlib
 import os
@@ -464,8 +465,11 @@ class hgweb:
 
                 res.headers[b'ETag'] = tag
 
-            if cmd not in webcommands.__all__:
-                msg = b'no such method: %s' % cmd
+            if pycompat.sysstr(cmd) not in webcommands.__all__:
+                msg = b'method not found'
+                # /!\ Do not print `cmd` here unless you do *extensive*
+                # escaping.
+                # Because XSS escaping is hard, we just don't risk it.
                 raise ErrorResponse(HTTP_BAD_REQUEST, msg)
             else:
                 # Set some globals appropriate for web handlers. Commands can

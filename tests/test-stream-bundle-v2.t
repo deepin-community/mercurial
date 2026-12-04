@@ -91,12 +91,6 @@ The extension requires a repo (currently unused)
   none-v2;stream=v3-exp;requirements%3Dgeneraldelta%2Crevlog-compression-zstd%2Crevlogv1%2Csparserevlog (stream-v3 zstd no-rust !)
   none-v2;stream=v3-exp;requirements%3Dgeneraldelta%2Crevlog-compression-zstd%2Crevlogv1%2Csparserevlog (stream-v3 rust !)
 
-Test that we can apply the bundle as a stream clone bundle
-
-  $ cat > .hg/clonebundles.manifest << EOF
-  > http://localhost:$HGPORT1/bundle.hg BUNDLESPEC=`hg debugbundle --spec bundle.hg`
-  > EOF
-
   $ hg serve -d -p $HGPORT --pid-file hg.pid --accesslog access.log
   $ cat hg.pid >> $DAEMON_PIDS
 
@@ -104,6 +98,79 @@ Test that we can apply the bundle as a stream clone bundle
   $ cat http.pid >> $DAEMON_PIDS
 
   $ cd ..
+
+
+Requirements filtering
+======================
+
+
+Unknown requirements
+--------------------
+
+Stream bundle spec with unknown requirements should be filtered out
+
+  $ cat > main/.hg/clonebundles.manifest << EOF
+  > http://localhost:$HGPORT1/bundle.hg BUNDLESPEC=none-v2;stream=$stream_version;requirements%3Drevlogv42
+  > EOF
+
+
+  $ hg clone -U http://localhost:$HGPORT stream-clone-unsupported-requirements
+  no compatible clone bundles available on server; falling back to regular clone
+  (you may want to report this to the server operator)
+  requesting all changes
+  adding changesets
+  adding manifests
+  adding file changes
+  added 5 changesets with 5 changes to 5 files
+  new changesets 426bada5c675:9bc730a19041 (5 drafts)
+
+known requirements
+------------------
+
+Stream bundle spec with known requirements should be filtered out
+
+
+
+  $ cat > main/.hg/clonebundles.manifest << EOF
+  > http://localhost:$HGPORT1/bundle.hg BUNDLESPEC=none-v2;stream=$stream_version;requirements%3Dsparserevlog,revlogv1
+  > EOF
+
+  $ hg clone -U http://localhost:$HGPORT stream-clone-supported-requirements
+  applying clone bundle from http://localhost:$HGPORT1/bundle.hg
+  * to transfer* (glob)
+  transferred * in * seconds (*/sec) (glob)
+  finished applying clone bundle
+  searching for changes
+  no changes found
+
+
+known but irrelevant requirements
+---------------------------------
+
+As fncache and dotencode are abstracted by the vfs, they don't actually matters for streamclone
+
+  $ cat > main/.hg/clonebundles.manifest << EOF
+  > http://localhost:$HGPORT1/bundle.hg BUNDLESPEC=none-v2;stream=$stream_version;requirements%3Dshare-safe
+  > http://localhost:$HGPORT1/bundle.hg BUNDLESPEC=none-v2;stream=$stream_version;requirements%3Dshare-safe,fncache,dotencode
+  > EOF
+
+  $ hg clone -U http://localhost:$HGPORT stream-clone-ignorable-requirements
+  applying clone bundle from http://localhost:$HGPORT1/bundle.hg
+  * to transfer* (glob)
+  transferred * in * seconds (*/sec) (glob)
+  finished applying clone bundle
+  searching for changes
+  no changes found
+
+
+
+Test that we can apply the bundle as a stream clone bundle
+==========================================================
+
+  $ cat > main/.hg/clonebundles.manifest << EOF
+  > http://localhost:$HGPORT1/bundle.hg BUNDLESPEC=`hg debugbundle --spec main/bundle.hg`
+  > EOF
+
 
 #if stream-v2
   $ hg clone http://localhost:$HGPORT stream-clone-implicit --debug
@@ -130,8 +197,8 @@ Test that we can apply the bundle as a stream clone bundle
   adding [s] 00changelog.d (275 bytes)
   adding [s] 00changelog.i (320 bytes)
   adding [c] branch2-served (94 bytes)
-  adding [c] rbc-names-v1 (7 bytes)
-  adding [c] rbc-revs-v1 (40 bytes)
+  adding [c] rbc-names-v2 (7 bytes)
+  adding [c] rbc-revs-v2 (40 bytes)
   transferred 1.65 KB in * seconds (* */sec) (glob) (no-rust !)
   bundle2-input-part: total payload size 1857 (no-rust !)
   transferred 1.78 KB in * seconds (* */sec) (glob) (rust !)
@@ -152,19 +219,19 @@ Test that we can apply the bundle as a stream clone bundle
   bundle2-input-bundle: 2 parts total
   checking for updated bookmarks
   updating to branch default
-  resolving manifests
-   branchmerge: False, force: False, partial: False
-   ancestor: 000000000000, local: 000000000000+, remote: 9bc730a19041
-   A: remote created -> g
-  getting A
-   B: remote created -> g
-  getting B
-   C: remote created -> g
-  getting C
-   D: remote created -> g
-  getting D
-   E: remote created -> g
-  getting E
+  resolving manifests (no-rust !)
+   branchmerge: False, force: False, partial: False (no-rust !)
+   ancestor: 000000000000, local: 000000000000+, remote: 9bc730a19041 (no-rust !)
+   A: remote created -> g (no-rust !)
+  getting A (no-rust !)
+   B: remote created -> g (no-rust !)
+  getting B (no-rust !)
+   C: remote created -> g (no-rust !)
+  getting C (no-rust !)
+   D: remote created -> g (no-rust !)
+  getting D (no-rust !)
+   E: remote created -> g (no-rust !)
+  getting E (no-rust !)
   5 files updated, 0 files merged, 0 files removed, 0 files unresolved
   updating the branch cache
   (sent 4 HTTP requests and * bytes; received * bytes in responses) (glob)
@@ -193,8 +260,8 @@ Test that we can apply the bundle as a stream clone bundle
   adding [s] 00changelog.d (275 bytes)
   adding [s] 00changelog.i (320 bytes)
   adding [c] branch2-served (94 bytes)
-  adding [c] rbc-names-v1 (7 bytes)
-  adding [c] rbc-revs-v1 (40 bytes)
+  adding [c] rbc-names-v2 (7 bytes)
+  adding [c] rbc-revs-v2 (40 bytes)
   transferred 1.65 KB in * seconds (* */sec) (glob) (no-rust !)
   bundle2-input-part: total payload size 1857 (no-rust !)
   transferred 1.78 KB in * seconds (* */sec) (glob) (rust !)
@@ -215,19 +282,19 @@ Test that we can apply the bundle as a stream clone bundle
   bundle2-input-bundle: 2 parts total
   checking for updated bookmarks
   updating to branch default
-  resolving manifests
-   branchmerge: False, force: False, partial: False
-   ancestor: 000000000000, local: 000000000000+, remote: 9bc730a19041
-   A: remote created -> g
-  getting A
-   B: remote created -> g
-  getting B
-   C: remote created -> g
-  getting C
-   D: remote created -> g
-  getting D
-   E: remote created -> g
-  getting E
+  resolving manifests (no-rust !)
+   branchmerge: False, force: False, partial: False (no-rust !)
+   ancestor: 000000000000, local: 000000000000+, remote: 9bc730a19041 (no-rust !)
+   A: remote created -> g (no-rust !)
+  getting A (no-rust !)
+   B: remote created -> g (no-rust !)
+  getting B (no-rust !)
+   C: remote created -> g (no-rust !)
+  getting C (no-rust !)
+   D: remote created -> g (no-rust !)
+  getting D (no-rust !)
+   E: remote created -> g (no-rust !)
+  getting E (no-rust !)
   5 files updated, 0 files merged, 0 files removed, 0 files unresolved
   updating the branch cache
   (sent 4 HTTP requests and * bytes; received * bytes in responses) (glob)
@@ -258,8 +325,8 @@ Test that we can apply the bundle as a stream clone bundle
   adding [s] 00changelog.d (275 bytes)
   adding [s] 00changelog.i (320 bytes)
   adding [c] branch2-served (94 bytes)
-  adding [c] rbc-names-v1 (7 bytes)
-  adding [c] rbc-revs-v1 (40 bytes)
+  adding [c] rbc-names-v2 (7 bytes)
+  adding [c] rbc-revs-v2 (40 bytes)
   transferred 1.65 KB in * seconds (* */sec) (glob) (no-rust !)
   bundle2-input-part: total payload size 1869 (no-rust !)
   transferred 1.78 KB in * seconds (* */sec) (glob) (rust !)
@@ -280,19 +347,19 @@ Test that we can apply the bundle as a stream clone bundle
   bundle2-input-bundle: 2 parts total
   checking for updated bookmarks
   updating to branch default
-  resolving manifests
-   branchmerge: False, force: False, partial: False
-   ancestor: 000000000000, local: 000000000000+, remote: 9bc730a19041
-   A: remote created -> g
-  getting A
-   B: remote created -> g
-  getting B
-   C: remote created -> g
-  getting C
-   D: remote created -> g
-  getting D
-   E: remote created -> g
-  getting E
+  resolving manifests (no-rust !)
+   branchmerge: False, force: False, partial: False (no-rust !)
+   ancestor: 000000000000, local: 000000000000+, remote: 9bc730a19041 (no-rust !)
+   A: remote created -> g (no-rust !)
+  getting A (no-rust !)
+   B: remote created -> g (no-rust !)
+  getting B (no-rust !)
+   C: remote created -> g (no-rust !)
+  getting C (no-rust !)
+   D: remote created -> g (no-rust !)
+  getting D (no-rust !)
+   E: remote created -> g (no-rust !)
+  getting E (no-rust !)
   5 files updated, 0 files merged, 0 files removed, 0 files unresolved
   updating the branch cache
   (sent 4 HTTP requests and * bytes; received * bytes in responses) (glob)
@@ -320,8 +387,8 @@ Test that we can apply the bundle as a stream clone bundle
   adding [s] 00changelog.d (275 bytes)
   adding [s] 00changelog.i (320 bytes)
   adding [c] branch2-served (94 bytes)
-  adding [c] rbc-names-v1 (7 bytes)
-  adding [c] rbc-revs-v1 (40 bytes)
+  adding [c] rbc-names-v2 (7 bytes)
+  adding [c] rbc-revs-v2 (40 bytes)
   transferred 1.65 KB in * seconds (* */sec) (glob) (no-rust !)
   bundle2-input-part: total payload size 1869 (no-rust !)
   transferred 1.78 KB in * seconds (* */sec) (glob) (rust !)
@@ -342,19 +409,19 @@ Test that we can apply the bundle as a stream clone bundle
   bundle2-input-bundle: 2 parts total
   checking for updated bookmarks
   updating to branch default
-  resolving manifests
-   branchmerge: False, force: False, partial: False
-   ancestor: 000000000000, local: 000000000000+, remote: 9bc730a19041
-   A: remote created -> g
-  getting A
-   B: remote created -> g
-  getting B
-   C: remote created -> g
-  getting C
-   D: remote created -> g
-  getting D
-   E: remote created -> g
-  getting E
+  resolving manifests (no-rust !)
+   branchmerge: False, force: False, partial: False (no-rust !)
+   ancestor: 000000000000, local: 000000000000+, remote: 9bc730a19041 (no-rust !)
+   A: remote created -> g (no-rust !)
+  getting A (no-rust !)
+   B: remote created -> g (no-rust !)
+  getting B (no-rust !)
+   C: remote created -> g (no-rust !)
+  getting C (no-rust !)
+   D: remote created -> g (no-rust !)
+  getting D (no-rust !)
+   E: remote created -> g (no-rust !)
+  getting E (no-rust !)
   5 files updated, 0 files merged, 0 files removed, 0 files unresolved
   updating the branch cache
   (sent 4 HTTP requests and * bytes; received * bytes in responses) (glob)

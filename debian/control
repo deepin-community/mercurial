@@ -13,6 +13,7 @@ Build-Depends:
  patchutils (>= 0.2.25) <!nocheck>,
  python3-all-dev,
  python3-docutils,
+ python3-setuptools,
  python3-roman,
  python3-packaging <!nocheck>,
  rename <!nocheck>,
